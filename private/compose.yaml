@@ -1,10 +1,47 @@
-# LAN side. The read-only Dovecot and WireGuard are added in step 5.
+# LAN side: archive, puller and the tunnel to the VPS. Nothing here opens a port on the LAN.
 services:
+  gateway:
+    build: ../gateway
+    image: split-mail-gateway
+    restart: always
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_BIND_SERVICE, DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    sysctls: {net.ipv4.ip_forward: "0"}
+    environment:
+      WG_ADDRESS: 10.99.0.2
+      WG_PEER_ADDRESS: 10.99.0.1
+      WG_PUBLIC_PEER: "${VPS_WG_PUBLIC_KEY:-}"
+      WG_ENDPOINT: "${VPS_WG_ENDPOINT:?}"
+      SSH_KEY: "yes"
+      # The VPS may reach the archive server, the puller may reach the VPS queue.
+      FORWARDS: "10.99.0.2:143>10.97.0.3:143 10.97.0.2:993>10.99.0.1:993"
+    volumes: ["${ARCHIVE_PATH:?}/gateway:/keys:Z"]
+    networks:
+      uplink:
+      archive: {ipv4_address: 10.97.0.2}
+
+  dovecot:
+    build: ./dovecot
+    image: split-mail-dovecot
+    restart: always
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, NET_BIND_SERVICE, SETGID, SETUID, SYS_CHROOT]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      ARCHIVE_GID: "${ARCHIVE_GID:?}"
+    volumes:
+      - "${ARCHIVE_PATH}/mail/maildir:/srv/archive:ro,z"
+      - "${ARCHIVE_PATH}/index:/srv/index:Z"
+      - "${ARCHIVE_PATH}/accounts:/srv/accounts:Z"
+    networks:
+      archive: {ipv4_address: 10.97.0.3}
+
   puller:
     image: python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
     command: ["python3", "-u", "/app/puller.py"]
-    user: "${ARCHIVE_UID:?}:${ARCHIVE_GID:?}"
-    restart: unless-stopped
+    user: "${ARCHIVE_UID:?}:${ARCHIVE_GID}"
+    restart: always
     init: true
     read_only: true
     cap_drop: [ALL]
@@ -12,13 +49,21 @@ services:
     environment:
       ARCHIVE_ROOT: /archive
       QUEUE_TLS_NAME: "${QUEUE_TLS_NAME:?}"
-      QUEUE_ADDRESS: "${QUEUE_ADDRESS:?}"
+      QUEUE_ADDRESS: 10.97.0.2
       QUEUE_USER: "${QUEUE_USER:?}"
       QUEUE_PASSWORD_FILE: /secrets/queue_password
       POLL_SECONDS: "${POLL_SECONDS:-60}"
       PYTHONDONTWRITEBYTECODE: "1"
     volumes:
       - ./puller:/app:ro,z
-      - "${ARCHIVE_PATH:?}:/archive:z"
+      - "${ARCHIVE_PATH}/mail:/archive:z"
       # A plain mount instead of Compose "secrets:", which cannot set the SELinux label.
-      - ./secrets:/secrets:ro,z
+      - "${ARCHIVE_PATH}/secrets:/secrets:ro,z"
+    networks:
+      archive: {ipv4_address: 10.97.0.4}
+
+networks:
+  uplink:
+  archive:
+    internal: true  # no way out except through the gateway's forwards
+    ipam: {config: [{subnet: 10.97.0.0/24}]}

@@ -1,8 +1,9 @@
 #!/bin/bash
-# Account changes, run inside the mail container by scripts/add-user.sh and scripts/change-password.sh.
+# Account changes, run inside the mail container by scripts/vps-account.sh.
 # Passwords come on stdin, one per line, so they never show in a process list.
 #   account.sh add <address>       stdin: password. "archive-queue@<domain>" creates the archive queue.
 #   account.sh passwd <address>    stdin: old password, new password
+# Repeating a finished command succeeds, so the LAN can retry after a lost connection.
 set -euo pipefail
 umask 077
 CONFIG=/tmp/docker-mailserver
@@ -43,6 +44,9 @@ wait_applied() {  # DMS notices the changed file within seconds
   die "the mail server did not pick up the change; check its log"
 }
 
+key_file() { awk -F'|' -v a="$ADDRESS" '$1 == a { print $3 }' "$ACCOUNTS" | grep -o 'crypt_private_key_file=[^ ]*' | cut -d= -f2-; }
+opens() { SECRET=$(wrap_secret "$1") openssl pkey -in "$(key_file)" -passin env:SECRET -noout 2>/dev/null; }
+
 ACTION=${1:-} ADDRESS=${2:-}
 [[ $ADDRESS =~ ^[a-z0-9][a-z0-9._-]*@[a-z0-9][a-z0-9.-]*\.[a-z]+$ ]] || die "not a valid lower-case address: $ADDRESS"
 NAME=${ADDRESS%@*} DOMAIN=${ADDRESS#*@} DIR=$CRYPT/$ADDRESS
@@ -54,11 +58,14 @@ exists() { awk -F'|' -v a="$1" '$1 == a { f = 1 } END { exit !f }' "$ACCOUNTS"; 
 
 case $ACTION in
   add)
-    exists "$ADDRESS" && die "$ADDRESS already exists"
+    read_password password; password=$REPLY
+    if exists "$ADDRESS"; then
+      opens "$password" || die "$ADDRESS already exists"
+      echo "$ADDRESS already exists with this password"; exit 0
+    fi
     awk -v a="$ADDRESS" '$1 == a { f = 1 } END { exit !f }' "$ALIASES" && die "$ADDRESS is already an alias"
     [[ -e $DIR ]] && die "$DIR exists; mail encrypted with that key may still be there"
     [[ $NAME == archive-queue ]] || exists "archive-queue@$DOMAIN" || die "create archive-queue@$DOMAIN first"
-    read_password password; password=$REPLY
     KEY=$DIR/$(date +%s).key
     install -d -m 750 -o root -g vmail "$DIR"
     openssl ecparam -name prime256v1 -genkey -noout | SECRET=$(wrap_secret "$password") \
@@ -81,10 +88,10 @@ case $ACTION in
     exists "$ADDRESS" || die "$ADDRESS does not exist"
     read_password "old password"; old=$REPLY
     read_password "new password"; new=$REPLY
-    CURRENT=$(awk -F'|' -v a="$ADDRESS" '$1 == a { print $3 }' "$ACCOUNTS" | grep -o 'crypt_private_key_file=[^ ]*' | cut -d= -f2-)
+    if opens "$new"; then echo "$ADDRESS already has this password"; exit 0; fi
     KEY=$DIR/$(date +%s%N).key
     OLD=$(wrap_secret "$old") NEW=$(wrap_secret "$new") openssl pkcs8 -topk8 -v2 aes-256-cbc -iter 100000 \
-      -in "$CURRENT" -passin env:OLD -passout env:NEW -out "$KEY" 2>/dev/null || { rm -f "$KEY"; die "the old password is wrong"; }
+      -in "$(key_file)" -passin env:OLD -passout env:NEW -out "$KEY" 2>/dev/null || { rm -f "$KEY"; die "the old password is wrong"; }
     chown root:vmail "$KEY"; chmod 640 "$KEY"; sync "$KEY"
     LINE=$(account_line "$ADDRESS" "$new" "$KEY")
     LINE=$LINE awk -F'|' -v a="$ADDRESS" '$1 == a { print ENVIRON["LINE"]; next } { print }' "$ACCOUNTS" | replace_file "$ACCOUNTS"

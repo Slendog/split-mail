@@ -1,0 +1,9 @@
+# VPS end of the tunnel on a private Docker network. Used by both.sh.
+services:
+  gateway:
+    ports: !reset []
+    volumes: ["${TEST_DIR:?}/stub:/usr/local/bin:ro,z"]
+    networks:
+      internet: {ipv4_address: "${VPS_IP:?}"}
+networks:
+  internet: {external: true, name: splitmail-test-internet}

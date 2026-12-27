@@ -1,3 +1,3 @@
 [DEFAULT]
-# Roundcube logs in for everyone, so banning it would lock out all webmail users. It has its own login limit.
-ignoreip = 127.0.0.1/8 10.98.0.3
+# The gateway carries the LAN's queue login. Roundcube logs in for everyone, so banning it would lock out all webmail users. It has its own login limit.
+ignoreip = 127.0.0.1/8 10.98.0.3 10.98.0.5

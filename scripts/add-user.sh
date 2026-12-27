@@ -1,13 +1,10 @@
 #!/bin/bash
-# Create a mail account on the VPS. Run it there; it asks for the password.
-#   scripts/add-user.sh archive-queue@example.com   first, once per domain (use the puller's password)
+# Create a mail user. Run on the LAN; it sets up the VPS as well.
 #   scripts/add-user.sh alice@example.com
-set -euo pipefail
-cd "$(dirname "$0")/../public"
-[[ $# -eq 1 ]] || { echo "usage: $0 <address>" >&2; exit 1; }
-IFS= read -rsp "Password for $1 (at least 12 characters): " password; echo >&2
-if [[ -t 0 ]]; then
-  IFS= read -rsp "Again: " again; echo >&2
-  [[ $password == "$again" ]] || { echo "error: the passwords differ" >&2; exit 1; }
-fi
-printf '%s\n' "$password" | docker compose exec -T mailserver /bin/bash /opt/split-mail/account.sh add "$1"
+. "$(dirname "$0")/common.sh"
+[[ $# -eq 1 ]] || die "usage: $0 <address>"
+check_address "$1"
+[[ $1 != archive-queue@* ]] || die "setup-lan.sh creates the archive queue"
+ask_new "Password for $1"
+docker compose exec -T puller python3 /app/store.py /archive "$1" </dev/null
+set_archive_login "$1" "$REPLY" add "$REPLY"

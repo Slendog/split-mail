@@ -10,6 +10,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import sys
 import time
 from pathlib import Path
 
@@ -67,6 +68,15 @@ def classify(raw):
         if re.fullmatch(r"[a-z0-9_][a-z0-9._=-]*@[a-z0-9][a-z0-9.-]*", user):
             return user, "Sent" if m[1] else folder
     return UNASSIGNED, folder
+
+
+def make_mailboxes(root, user):
+    """Create the user's folders, so the archive lists all of them even before the first message."""
+    box = Path(root) / "maildir" / user / "Maildir"
+    for folder in (box, box / ".Sent", box / ".Junk"):
+        for sub in ("cur", "new", "tmp"):
+            make_dirs(folder / sub)
+    return box
 
 
 class Store:
@@ -136,11 +146,9 @@ class Store:
 
     def publish(self, row):
         """Make the message visible to Dovecot. Safe to repeat."""
-        box = self.root / "maildir" / row["user"] / "Maildir"
+        box = make_mailboxes(self.root, row["user"])
         if row["folder"] != "INBOX":
             box /= "." + row["folder"]
-        for sub in ("cur", "new", "tmp"):
-            make_dirs(box / sub)
         name = f"{row['received_at']}.{row['sha256'][:32]}_{row['uidvalidity']}_{row['uid']}.lan:2,S"
         source, link = self.root / row["path"], box / "cur" / name
         try:
@@ -151,3 +159,8 @@ class Store:
                 os.link(source, link)
         fsync_dir(link.parent)
         checkpoint("published")
+
+
+if __name__ == "__main__":  # python3 store.py <root> <user>
+    os.umask(0o027)
+    make_mailboxes(sys.argv[1], sys.argv[2])

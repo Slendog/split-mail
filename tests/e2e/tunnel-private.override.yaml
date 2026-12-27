@@ -1,0 +1,11 @@
+# LAN end of the tunnel on a private Docker network, and the test certificate authority. Used by both.sh.
+services:
+  gateway:
+    volumes: ["${TEST_DIR:?}/stub:/usr/local/bin:ro,z"]
+    networks:
+      internet: {ipv4_address: "${LAN_IP:?}"}
+  puller:
+    environment: {QUEUE_CA_FILE: /test-ca.pem}
+    volumes: ["${TEST_DIR}/ca.pem:/test-ca.pem:ro,z"]
+networks:
+  internet: {external: true, name: splitmail-test-internet}

@@ -1,4 +1,4 @@
-# VPS side: mail server, webmail, certificates. WireGuard is added in step 5.
+# VPS side: mail server, webmail, certificates and the tunnel to the LAN.
 services:
   mailserver:
     image: ghcr.io/docker-mailserver/docker-mailserver:18.1.2@sha256:97ee2cc59166fed5b1679087148e31b7f99d187aec6bbb3638cd924d0d49eecd
@@ -9,10 +9,10 @@ services:
     depends_on:
       caddy: {condition: service_healthy}  # the certificate must exist
     ports: ["25:25", "465:465", "993:993"]
-    extra_hosts: ["archive.internal:${ARCHIVE_ADDRESS:?}"]
+    extra_hosts: ["archive.internal:10.98.0.5"]  # the gateway
     environment:
       POSTMASTER_ADDRESS: "${POSTMASTER_ADDRESS:?}"
-      QUEUE_ALLOW_NETS: "${QUEUE_ALLOW_NETS:?}"
+      QUEUE_ALLOW_NETS: 10.98.0.5/32  # the archive queue opens only from the tunnel
       SSL_TYPE: manual
       SSL_CERT_PATH: "/certs/${CERT_ISSUER_DIR:?}/${MAIL_HOST}/${MAIL_HOST}.crt"
       SSL_KEY_PATH: "/certs/${CERT_ISSUER_DIR}/${MAIL_HOST}/${MAIL_HOST}.key"
@@ -84,6 +84,26 @@ services:
       start_interval: 1s
     networks:
       mail: {ipv4_address: 10.98.0.4}
+
+  gateway:
+    build: ../gateway
+    image: split-mail-gateway
+    restart: always
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_BIND_SERVICE, DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    sysctls: {net.ipv4.ip_forward: "0"}
+    ports: ["51820:51820/udp"]
+    environment:
+      WG_ADDRESS: 10.99.0.1
+      WG_PEER_ADDRESS: 10.99.0.2
+      WG_PUBLIC_PEER: "${LAN_WG_PUBLIC_KEY:-}"
+      WG_PORT: "51820"
+      # The LAN may reach the queue and the SSH server of this host. The mail server may reach the archive.
+      FORWARDS: "10.99.0.1:993>10.98.0.2:993 10.99.0.1:22>${SSH_TARGET:-10.98.0.1:22} 10.98.0.5:143>10.99.0.2:143"
+    volumes: ["${DATA_PATH}/gateway:/keys:Z"]
+    networks:
+      mail: {ipv4_address: 10.98.0.5}
 
 networks:
   mail:

@@ -7,9 +7,9 @@ export TEST_DIR; TEST_DIR=$(realpath -m "${1:?work dir}")
 [[ ! -e $TEST_DIR ]] || [[ -z $(ls -A "$TEST_DIR") ]] || { echo "$TEST_DIR is not empty" >&2; exit 1; }
 mkdir -p "$TEST_DIR"/{archive,data/caddy/caddy/certificates}
 
-export COMPOSE_PROJECT_NAME=splitmail-test COMPOSE_FILE="$REPO/public/compose.yaml:$REPO/tests/e2e/public.override.yaml"
+export COMPOSE_PROJECT_NAME=splitmail-test COMPOSE_FILE="$REPO/public/compose.yaml:$REPO/tests/e2e/public.override.yaml:$REPO/tests/e2e/alone.override.yaml"
 export MAIL_HOST=mail.example.test POSTMASTER_ADDRESS=alice@example.test DATA_PATH=$TEST_DIR/data
-export QUEUE_ALLOW_NETS=10.98.0.9/32 ARCHIVE_ADDRESS=10.98.0.250 CERT_ISSUER=internal CERT_ISSUER_DIR=local TEST_UID=$(id -u):$(id -g)
+export PYTHONDONTWRITEBYTECODE=1 CERT_ISSUER=internal CERT_ISSUER_DIR=local TEST_UID=$(id -u):$(id -g)
 
 cleanup() {
   docker compose --profile manual down -v -t 5 >/dev/null 2>&1 || true
