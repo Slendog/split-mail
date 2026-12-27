@@ -29,4 +29,4 @@ sed -i "s/^mail_gid = .*/mail_gid = $(id -g)/" "$TEST_DIR/lan/dovecot.conf"
 docker compose up -d --wait caddy 2>&1 | tail -1
 docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > "$TEST_DIR/ca.pem"
 docker compose up -d mailserver roundcube 2>&1 | tail -1
-python3 "$REPO/tests/e2e/test_public.py" "$REPO" "$TEST_DIR"
+python3 "${E2E_TEST:-$REPO/tests/e2e/test_public.py}" "$REPO" "$TEST_DIR" ${E2E_ARGS:-}

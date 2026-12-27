@@ -13,6 +13,7 @@ mailbox_list_index = no
 
 # Delivery path: public key only.
 userdb userdb-default {
+  result_success = continue-ok
   fields {
     crypt_global_public_key_file = /etc/dovecot/crypt/%{user}/public.pem
   }
@@ -24,29 +25,31 @@ passdb passdb-default {
   fields {
     userdb_crypt_global_private_key = main
     userdb_crypt_global_private_key/main/crypt_private_key_password = %{password | sha256}
-    userdb_namespace/archive/mail_driver = imapc
-    userdb_namespace/archive/mail_path =
     userdb_namespace/archive/imapc_password = %{password}
   }
 }
 
-# With the LAN offline, LIST answers NO but LSUB answers OK. Hiding LIST-EXTENDED steers clients to LSUB.
-imap_capability {
-  LIST-EXTENDED = no
+# For IMAP logins only: connects the archive while the LAN is reachable. Written by archive_state.py.
+userdb archive-state {
+  driver = passwd-file
+  passwd_file_path = /run/split-mail/archive-state
+  auth_username_format = %{protocol}
+  result_failure = continue
+  result_internalfail = continue
 }
 
 namespace inbox {
   separator = /
 }
-# Without a login (delivery, doveadm) the archive is an empty local placeholder. It must exist there too:
-# Dovecot removes subscriptions to namespaces it does not know, which would drop Archive/ for the user.
+# By default the archive is a local stand-in with empty folders, also for delivery and doveadm. It must exist
+# there too: Dovecot removes subscriptions to namespaces it does not know, which would drop Archive/ for the user.
 namespace archive {
   prefix = Archive/
   separator = /
   list = yes
   subscriptions = no
   mail_driver = maildir
-  mail_path = /tmp/archive-placeholder
+  mail_path = /run/split-mail/archive-offline
   mail_index_path = MEMORY
   imapc_host = archive.internal
   imapc_port = 143

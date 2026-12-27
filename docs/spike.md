@@ -1,7 +1,7 @@
 # Spike results (27 Dec 2026)
 
 Tested locally in Docker with docker-mailserver 18.1.2 (Dovecot 2.4.1, Postfix 3.10) and Roundcube 1.7.7.
-Final run from a clean state: 25 of 25 checks passed, with one known limit (LAN offline, below).
+Final run from a clean state: 25 of 25 checks passed, with one limit that was solved later (LAN offline, below).
 
 Rerun: `spike/up.sh <run-dir>`, then `python3 spike/check.py <run-dir>`. Takes about a minute. No ports are published.
 Test passwords are random and stay in `spike/test-passwords.local`, which git ignores.
@@ -13,7 +13,7 @@ Clean up: `docker rm -f splitmail-spike-{vps,lan,rc}; docker network rm splitmai
 |---|---|---|
 | Delivery with only the public key; login unlocks | Pass | Per-user global keys. The private key is wrapped with SHA-256 of the login password |
 | `Archive/` with the user's own password | Pass | `imapc` namespace, enabled only at login |
-| INBOX usable with the LAN down | Pass, one limit | 2 s connection timeout; see below |
+| INBOX usable with the LAN down | Pass, limit solved later | 2 s connection timeout; see below |
 | No leaks through index or cache files | Pass after a change | Default settings **do** leak subjects, senders and body previews. Indexes must be in memory |
 | Per-user keys with DMS account files | Pass | Password change works without a restart; survives a restart |
 | Exactly one archive copy per person | Pass after a change | `recipient_bcc_maps` misses aliases. A self-alias in `postfix-virtual.cf` works |
@@ -31,7 +31,7 @@ Clean up: `docker rm -f splitmail-spike-{vps,lan,rc}; docker network rm splitmai
    but can read this mark. It records the item in the expiry ledger first, then removes it.
 4. **Expiry ledger:** a small VPS job must record queue ID and UID from the mail log as mail arrives. A lost log line
    means the message is kept and reported, never deleted.
-5. **Roundcube:** needs `imap_force_lsub`, and each user must be subscribed to `Archive/INBOX`.
+5. **Subscriptions:** each user must be subscribed to `Archive/INBOX`.
 
 Found while building the public side:
 
@@ -41,11 +41,23 @@ Found while building the public side:
 8. **Webmail sessions** stay in memory. Roundcube would otherwise store login passwords on disk together with their key.
 9. **Sent mail** is copied by login name, not sender address, so mail sent from an alias is archived too.
 
-## Known limit: folder listing with the LAN offline
+## LAN offline: solved while building the public side
 
-Login, INBOX, reading and new mail keep working. Roundcube works too, but opening it took about 4 s.
-The plain IMAP `LIST` command answers `NO` after 2 s. An app that uses it may show a folder error until the LAN is back.
-The server no longer advertises `LIST-EXTENDED`, to steer apps to `LSUB`, which does work. **No real mail app was tested.**
+The spike left one limit: with the LAN offline, the IMAP `LIST` command failed. A test with Thunderbird 153 ESR showed that
+this matters. Started during an outage, it showed errors and did not show new inbox mail.
+
+`public/bin/archive_state.py` now checks the LAN every 5 s. While it is unreachable, new logins get a local stand-in: the
+archive folders are listed, but refuse to open. They must not look empty, or a mail app would drop its own message list.
+This replaces the `LSUB` workarounds above (`imap_force_lsub`, hidden `LIST-EXTENDED`).
+
+Thunderbird afterwards, tested without a screen through its automation port:
+
+- Already running when the LAN goes away: no errors, new inbox mail arrives.
+- Started while the LAN is offline: inbox works, the archive list stays visible, one notice per archive folder.
+- LAN back: the archive works again without a restart.
+- New account set up while the LAN is offline: all folders are found.
+
+For about 10 s after the LAN disappears, a new login can still get the old error. Phone apps are not tested.
 
 ## Smaller notes
 
@@ -58,5 +70,5 @@ The server no longer advertises `LIST-EXTENDED`, to steer apps to `LSUB`, which 
 
 Rspamd, Junk and sent-mail matching were open here and are now covered by `tests/e2e/public.sh`.
 
-- Thunderbird and phone apps.
+- Phone apps.
 - A real WireGuard tunnel. The outage was simulated by freezing and disconnecting the LAN container.

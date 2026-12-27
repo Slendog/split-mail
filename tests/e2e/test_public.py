@@ -247,16 +247,36 @@ ok("deliveries and webmail with the LAN offline keep the archive subscriptions",
 pull(); ledger_wait(n + 4)
 ok("the Sent copy from Roundcube is matched too", listed() == mailboxes(), f"{listed()} / {mailboxes()}")
 
-section("Webmail user opens the archive")
+section("Archive online and offline")
 hashed = subprocess.run(["openssl", "passwd", "-6", "-stdin"], input=PW["alice"], capture_output=True, text=True).stdout.strip()
 open(f"{DIR}/lan/users", "w").write(f"alice@{DOM}:{{SHA512-CRYPT}}{hashed}\n")
-compose("--profile", "manual", "up", "-d", "lan"); time.sleep(3)
+
+
+def archive_state(online):
+    for _ in range(40):
+        if ("imapc" in ex("cat /run/split-mail/archive-state")) == online: return time.sleep(2)
+        time.sleep(1)
+
+
+def listing(m):
+    m.untagged_responses = {}
+    return m._simple_command("LIST", '""', '"*"')[0], b" ".join(m.untagged_responses.get("LIST", [])).decode()
+
+
+m = login("alice"); typ, names = listing(m)
+ok("LAN offline: all folders are listed", typ == "OK" and all(n in names for n in ('" INBOX', "Archive/INBOX", "Archive/Sent", "Archive/Junk")), f"{typ} {names}")
+ok("LAN offline: archive folders refuse to open instead of looking empty",
+   all(m._simple_command("SELECT", f'"Archive/{b}"')[0] == "NO" for b in ("INBOX", "Sent", "Junk")) and m.select("INBOX")[0] == "OK")
+m.logout()
+compose("--profile", "manual", "up", "-d", "lan"); archive_state(True)
 m = login("alice"); typ = m.select('"Archive/INBOX"')[0]
 found = m.search(None, "BODY", BODY)[1][0] if typ == "OK" else b""
 count = {b: m.select(f'"Archive/{b}"')[1][0] for b in ("INBOX", "Sent", "Junk")}; m.logout()
 have = [sum(("alice", b) in v for v in archived().values()) for b in ("INBOX", "Sent", "Junk")]
 ok("the normal login shows and searches the LAN archive", found.split() and [int(count[b] or -1) for b in count] == have, f"{count} {have} {found}")
-compose("--profile", "manual", "rm", "-sf", "lan")
+m = login("alice"); compose("--profile", "manual", "rm", "-sf", "lan"); archive_state(False)
+ok("LAN lost during a session: the inbox still works", m.select("INBOX")[0] == "OK" and m.fetch("1", "(BODY.PEEK[])")[0] == "OK")
+m = login("alice"); ok("LAN lost: new logins list all folders", listing(m)[0] == "OK"); m.logout()
 
 section("Nothing readable on disk")
 ex(f"echo control{MARK} > /var/mail/control"); compose("exec", "-T", "roundcube", "bash", "-c", f"echo control{MARK} > /var/roundcube/db/control")
