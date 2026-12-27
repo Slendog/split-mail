@@ -1,0 +1,3 @@
+[DEFAULT]
+# Roundcube logs in for everyone, so banning it would lock out all webmail users. It has its own login limit.
+ignoreip = 127.0.0.1/8 10.98.0.3

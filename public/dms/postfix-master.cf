@@ -1,0 +1,2 @@
+submission/inet/smtpd_data_restrictions=check_sasl_access,texthash:/tmp/docker-mailserver/sent-copies.cf
+submissions/inet/smtpd_data_restrictions=check_sasl_access,texthash:/tmp/docker-mailserver/sent-copies.cf

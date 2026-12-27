@@ -33,6 +33,14 @@ Clean up: `docker rm -f splitmail-spike-{vps,lan,rc}; docker network rm splitmai
    means the message is kept and reported, never deleted.
 5. **Roundcube:** needs `imap_force_lsub`, and each user must be subscribed to `Archive/INBOX`.
 
+Found while building the public side:
+
+6. **Archive placeholder:** the archive namespace must also exist during delivery, as an empty local folder. Otherwise
+   Dovecot silently unsubscribes users from `Archive/`.
+7. **Archive queue:** outsiders and users are refused if they write to `archive-queue` directly, so nobody can forge archive mail.
+8. **Webmail sessions** stay in memory. Roundcube would otherwise store login passwords on disk together with their key.
+9. **Sent mail** is copied by login name, not sender address, so mail sent from an alias is archived too.
+
 ## Known limit: folder listing with the LAN offline
 
 Login, INBOX, reading and new mail keep working. Roundcube works too, but opening it took about 4 s.
@@ -48,7 +56,7 @@ The server no longer advertises `LIST-EXTENDED`, to steer apps to `LSUB`, which 
 
 ## Not tested
 
+Rspamd, Junk and sent-mail matching were open here and are now covered by `tests/e2e/public.sh`.
+
 - Thunderbird and phone apps.
-- Rspamd (switched off here), including how spam moved to Junk is matched for expiry.
-- Matching sent mail by Message-ID. Only its archive copy was checked.
 - A real WireGuard tunnel. The outage was simulated by freezing and disconnecting the LAN container.

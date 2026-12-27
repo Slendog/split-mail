@@ -2,7 +2,7 @@
 
 Layout under the root:
     eml/<user>/<yyyy>/<mm>/<sha256>-<uid>.eml
-    maildir/<user>/Maildir/{cur,new,tmp}   hard links to the .eml files; sent mail is in .Sent
+    maildir/<user>/Maildir/{cur,new,tmp}   hard links to the .eml files; also .Sent and .Junk
     puller.db, tmp/, lock
 """
 import fcntl
@@ -49,20 +49,24 @@ def file_sha256(path):
         return None
 
 
-def owner_of(raw):
-    """(user, is_sent) from the Delivered-To line that Dovecot puts above the first Received header.
+def classify(raw):
+    """(user, folder) from the headers our own mail server added. Folder is INBOX, Sent or Junk.
 
-    The tag looks like archive-queue+[sent=]<local>=<domain>[+ext]@<domain>. Lines further down come
-    from the sender and are ignored. Mail without a valid tag is still archived, under _unassigned.
+    The Delivered-To line that Dovecot puts above the first Received header holds a tag like
+    archive-queue+[sent=]<local>=<domain>[+ext]@<domain>. Lines further down come from the sender and are
+    ignored. Mail without a valid tag is still archived, under _unassigned.
     """
-    top = re.split(rb"(?im)^Received:|^\r?\n", raw, maxsplit=1)[0]
+    head = re.split(rb"\r?\n\r?\n", raw, maxsplit=1)[0]
+    top = re.split(rb"(?im)^Received:", head, maxsplit=1)[0]
+    # A sender could add X-Spam too, but would only file their own message under Junk.
+    folder = "Junk" if re.search(rb"(?im)^X-Spam:[ \t]*Yes[ \t]*\r?$", head) else "INBOX"
     m = re.search(rb"(?im)^Delivered-To:\s*<?[^+\s@]+\+(sent=)?([^+\s@]+)(?:\+[^\s@]*)?@", top)
     if m:
         local, _, domain = m[2].decode("ascii", "replace").lower().rpartition("=")
         user = f"{local}@{domain}"
         if re.fullmatch(r"[a-z0-9_][a-z0-9._=-]*@[a-z0-9][a-z0-9.-]*", user):
-            return user, bool(m[1])
-    return UNASSIGNED, False
+            return user, "Sent" if m[1] else folder
+    return UNASSIGNED, folder
 
 
 class Store:
@@ -82,7 +86,7 @@ class Store:
         self.db.execute("PRAGMA synchronous = EXTRA")
         self.db.execute("""CREATE TABLE IF NOT EXISTS messages (
             uidvalidity INTEGER NOT NULL, uid INTEGER NOT NULL,
-            user TEXT NOT NULL, sent INTEGER NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL,
+            user TEXT NOT NULL, folder TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL,
             received_at INTEGER NOT NULL, archived_at INTEGER NOT NULL, path TEXT NOT NULL,
             PRIMARY KEY (uidvalidity, uid))""")
         self.db.commit()
@@ -99,7 +103,7 @@ class Store:
 
     def add(self, uidvalidity, uid, raw, received_at):
         """Write the message durably, check what is on disk, then index it. Safe to repeat."""
-        user, sent = owner_of(raw)
+        user, folder = classify(raw)
         sha = hashlib.sha256(raw).hexdigest()
         month = time.strftime("%Y/%m", time.gmtime(received_at))
         rel = Path("eml") / user / month / f"{sha}-{uid}.eml"
@@ -126,15 +130,15 @@ class Store:
         checkpoint("verified")
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO messages VALUES (?,?,?,?,?,?,?,?,?)",
-                            (uidvalidity, uid, user, sent, sha, len(raw), received_at, int(time.time()), str(rel)))
+                            (uidvalidity, uid, user, folder, sha, len(raw), received_at, int(time.time()), str(rel)))
         checkpoint("indexed")
         return self.find(uidvalidity, uid)
 
     def publish(self, row):
         """Make the message visible to Dovecot. Safe to repeat."""
         box = self.root / "maildir" / row["user"] / "Maildir"
-        if row["sent"]:
-            box /= ".Sent"
+        if row["folder"] != "INBOX":
+            box /= "." + row["folder"]
         for sub in ("cur", "new", "tmp"):
             make_dirs(box / sub)
         name = f"{row['received_at']}.{row['sha256'][:32]}_{row['uidvalidity']}_{row['uid']}.lan:2,S"

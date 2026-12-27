@@ -1,0 +1,57 @@
+mail_plugins {
+  mail_crypt = yes
+  notify = yes
+  mail_log = yes
+}
+# The expiry ledger reads these log lines.
+mail_log_events = save
+mail_log_fields = uid box msgid size
+
+# Index and cache files hold plaintext headers and previews, so keep them in memory only.
+mail_index_path = MEMORY
+mailbox_list_index = no
+
+# Delivery path: public key only.
+userdb userdb-default {
+  fields {
+    crypt_global_public_key_file = /etc/dovecot/crypt/%{user}/public.pem
+  }
+}
+
+# Login path: the password unlocks the private key and opens the archive namespace.
+# The key file itself comes from the account line, so key and password hash always change together.
+passdb passdb-default {
+  fields {
+    userdb_crypt_global_private_key = main
+    userdb_crypt_global_private_key/main/crypt_private_key_password = %{password | sha256}
+    userdb_namespace/archive/mail_driver = imapc
+    userdb_namespace/archive/mail_path =
+    userdb_namespace/archive/imapc_password = %{password}
+  }
+}
+
+# With the LAN offline, LIST answers NO but LSUB answers OK. Hiding LIST-EXTENDED steers clients to LSUB.
+imap_capability {
+  LIST-EXTENDED = no
+}
+
+namespace inbox {
+  separator = /
+}
+# Without a login (delivery, doveadm) the archive is an empty local placeholder. It must exist there too:
+# Dovecot removes subscriptions to namespaces it does not know, which would drop Archive/ for the user.
+namespace archive {
+  prefix = Archive/
+  separator = /
+  list = yes
+  subscriptions = no
+  mail_driver = maildir
+  mail_path = /tmp/archive-placeholder
+  mail_index_path = MEMORY
+  imapc_host = archive.internal
+  imapc_port = 143
+  imapc_user = %{user}
+  imapc_connection_timeout_interval = 2s
+  imapc_connection_retry_count = 0
+  imapc_cmd_timeout = 10s
+}

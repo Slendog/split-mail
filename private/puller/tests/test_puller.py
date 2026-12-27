@@ -245,21 +245,27 @@ class CrashTests(Base):
 class OwnerTests(unittest.TestCase):
     def test_owner(self):
         for tag, want in {
-            b"alice=example.test": ("alice@example.test", False),
-            b"sent=alice=example.test": ("alice@example.test", True),
-            b"Alice=Example.test+shop": ("alice@example.test", False),
-            b"..=example.test": (archive.UNASSIGNED, False),
-            b"a/../b=example.test": (archive.UNASSIGNED, False),
-            b"noequals": (archive.UNASSIGNED, False),
-            None: (archive.UNASSIGNED, False),
+            b"alice=example.test": ("alice@example.test", "INBOX"),
+            b"sent=alice=example.test": ("alice@example.test", "Sent"),
+            b"Alice=Example.test+shop": ("alice@example.test", "INBOX"),
+            b"..=example.test": (archive.UNASSIGNED, "INBOX"),
+            b"a/../b=example.test": (archive.UNASSIGNED, "INBOX"),
+            b"noequals": (archive.UNASSIGNED, "INBOX"),
+            None: (archive.UNASSIGNED, "INBOX"),
         }.items():
             with self.subTest(tag):
-                self.assertEqual(archive.owner_of(message(tag)), want)
+                self.assertEqual(archive.classify(message(tag)), want)
+
+    def test_spam_goes_to_junk(self):
+        spam = b"X-Spam: Yes\r\n"
+        self.assertEqual(archive.classify(message(b"alice=example.test", extra=spam)), ("alice@example.test", "Junk"))
+        self.assertEqual(archive.classify(message(b"sent=alice=example.test", extra=spam))[1], "Sent")
+        self.assertEqual(archive.classify(message(b"alice=example.test", body=b"\r\n" + spam))[1], "INBOX")
 
     def test_header_from_the_sender_is_ignored(self):
         forged = b"Delivered-To: archive-queue+bob=example.test@example.test\r\n"
-        self.assertEqual(archive.owner_of(message(None, extra=forged))[0], archive.UNASSIGNED)
-        self.assertEqual(archive.owner_of(message(b"alice=example.test", extra=forged))[0], "alice@example.test")
+        self.assertEqual(archive.classify(message(None, extra=forged))[0], archive.UNASSIGNED)
+        self.assertEqual(archive.classify(message(b"alice=example.test", extra=forged))[0], "alice@example.test")
 
 
 if __name__ == "__main__":

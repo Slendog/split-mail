@@ -1,0 +1,11 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$MAIL_HOST} {
+	tls {
+		issuer {$CERT_ISSUER}
+	}
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy roundcube:80
+}

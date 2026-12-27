@@ -1,0 +1,90 @@
+# VPS side: mail server, webmail, certificates. WireGuard is added in step 5.
+services:
+  mailserver:
+    image: ghcr.io/docker-mailserver/docker-mailserver:18.1.2@sha256:97ee2cc59166fed5b1679087148e31b7f99d187aec6bbb3638cd924d0d49eecd
+    hostname: "${MAIL_HOST:?}"
+    restart: always
+    stop_grace_period: 1m
+    cap_add: [NET_ADMIN]  # Fail2ban
+    depends_on:
+      caddy: {condition: service_healthy}  # the certificate must exist
+    ports: ["25:25", "465:465", "993:993"]
+    extra_hosts: ["archive.internal:${ARCHIVE_ADDRESS:?}"]
+    environment:
+      POSTMASTER_ADDRESS: "${POSTMASTER_ADDRESS:?}"
+      QUEUE_ALLOW_NETS: "${QUEUE_ALLOW_NETS:?}"
+      SSL_TYPE: manual
+      SSL_CERT_PATH: "/certs/${CERT_ISSUER_DIR:?}/${MAIL_HOST}/${MAIL_HOST}.crt"
+      SSL_KEY_PATH: "/certs/${CERT_ISSUER_DIR}/${MAIL_HOST}/${MAIL_HOST}.key"
+      ENABLE_RSPAMD: "1"
+      ENABLE_FAIL2BAN: "1"
+      ENABLE_CLAMAV: "0"
+      ENABLE_QUOTAS: "0"
+      ENABLE_UPDATE_CHECK: "0"
+      SPOOF_PROTECTION: "1"
+      MOVE_SPAM_TO_JUNK: "0"  # before.dovecot.sieve does it, but leaves the archive copies alone
+      POSTFIX_MESSAGE_SIZE_LIMIT: "52428800"
+      LOGROTATE_INTERVAL: daily  # the mail log contains addresses; keep it short
+      LOGROTATE_COUNT: "7"
+    volumes:
+      - "${DATA_PATH:?}/config:/tmp/docker-mailserver:z"
+      - "${DATA_PATH}/mail:/var/mail:z"
+      - "${DATA_PATH}/state:/var/mail-state:z"
+      - "${DATA_PATH}/log:/var/log/mail:z"
+      - "${DATA_PATH}/crypt:/etc/dovecot/crypt:z"
+      - "${DATA_PATH}/ledger:/var/lib/split-mail:z"
+      - "${DATA_PATH}/caddy/caddy/certificates:/certs:ro,z"
+      - ./bin:/opt/split-mail:ro,z
+      - ./dms/postfix-main.cf:/tmp/docker-mailserver/postfix-main.cf:ro,z
+      - ./dms/postfix-master.cf:/tmp/docker-mailserver/postfix-master.cf:ro,z
+      - ./dms/dovecot.cf:/tmp/docker-mailserver/dovecot.cf:ro,z
+      - ./dms/before.dovecot.sieve:/tmp/docker-mailserver/before.dovecot.sieve:ro,z
+      - ./dms/fail2ban-jail.cf:/tmp/docker-mailserver/fail2ban-jail.cf:ro,z
+      - ./dms/user-patches.sh:/tmp/docker-mailserver/user-patches.sh:ro,z
+      - ./dms/rspamd-override:/tmp/docker-mailserver/rspamd/override.d:ro,z
+    networks:
+      mail:
+        ipv4_address: 10.98.0.2
+        aliases: ["${MAIL_HOST}"]
+
+  roundcube:
+    image: roundcube/roundcubemail:1.7.7-apache@sha256:3419ba24025fb25005f9721d43d055e4d8eaa4b5fd56fa8afb9c0c4869e9f1b4
+    restart: always
+    depends_on: [mailserver]
+    environment:
+      ROUNDCUBEMAIL_DEFAULT_HOST: "ssl://${MAIL_HOST}"
+      ROUNDCUBEMAIL_DEFAULT_PORT: "993"
+      ROUNDCUBEMAIL_SMTP_SERVER: "ssl://${MAIL_HOST}"
+      ROUNDCUBEMAIL_SMTP_PORT: "465"
+      ROUNDCUBEMAIL_PLUGINS: zipdownload  # not "archive": it would clash with the Archive/ folder
+      ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE: 35M
+    volumes:
+      - "${DATA_PATH}/roundcube:/var/roundcube/db:z"
+      - ./roundcube/split-mail.inc.php:/var/roundcube/config/split-mail.inc.php:ro,z
+    # Sessions hold the login password and uploads hold mail text, so neither may touch the disk.
+    tmpfs: ["/tmp:mode=1777"]
+    networks:
+      mail: {ipv4_address: 10.98.0.3}
+
+  caddy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: always
+    ports: ["80:80", "443:443"]
+    environment:
+      MAIL_HOST: "${MAIL_HOST}"
+      ACME_EMAIL: "${POSTMASTER_ADDRESS}"
+      CERT_ISSUER: "${CERT_ISSUER:?}"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro,z
+      - "${DATA_PATH}/caddy:/data:z"
+    healthcheck:
+      test: ["CMD", "test", "-s", "/data/caddy/certificates/${CERT_ISSUER_DIR}/${MAIL_HOST}/${MAIL_HOST}.crt"]
+      interval: 5s
+      start_period: 5m
+      start_interval: 1s
+    networks:
+      mail: {ipv4_address: 10.98.0.4}
+
+networks:
+  mail:
+    ipam: {config: [{subnet: 10.98.0.0/24}]}
