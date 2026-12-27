@@ -1,0 +1,1 @@
+sender-cleanup/unix/sender_bcc_maps=inline:{{alice@example.test=archive-queue+sent=alice=example.test@example.test}}

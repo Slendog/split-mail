@@ -1,0 +1,11 @@
+# Secrets and local settings. Only the .example files belong in git.
+.env
+secrets/
+test-passwords.local
+*.key
+*.pem
+wg*.conf
+
+# Runtime data
+data/
+__pycache__/

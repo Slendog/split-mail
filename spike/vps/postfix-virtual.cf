@@ -1,0 +1,4 @@
+al@example.test alice@example.test
+team@example.test alice@example.test,bob@example.test
+alice@example.test alice@example.test,archive-queue+alice=example.test@example.test
+bob@example.test bob@example.test,archive-queue+bob=example.test@example.test

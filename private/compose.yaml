@@ -1,0 +1,24 @@
+# LAN side. The read-only Dovecot and WireGuard are added in step 5.
+services:
+  puller:
+    image: python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+    command: ["python3", "-u", "/app/puller.py"]
+    user: "${ARCHIVE_UID:?}:${ARCHIVE_GID:?}"
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      ARCHIVE_ROOT: /archive
+      QUEUE_TLS_NAME: "${QUEUE_TLS_NAME:?}"
+      QUEUE_ADDRESS: "${QUEUE_ADDRESS:?}"
+      QUEUE_USER: "${QUEUE_USER:?}"
+      QUEUE_PASSWORD_FILE: /secrets/queue_password
+      POLL_SECONDS: "${POLL_SECONDS:-60}"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./puller:/app:ro,z
+      - "${ARCHIVE_PATH:?}:/archive:z"
+      # A plain mount instead of Compose "secrets:", which cannot set the SELinux label.
+      - ./secrets:/secrets:ro,z

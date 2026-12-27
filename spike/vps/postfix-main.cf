@@ -1,0 +1,9 @@
+# Spike only: senders use reserved domains, so skip the sender DNS check; shorten the greeting delay.
+dms_smtpd_sender_restrictions = permit_mynetworks
+postscreen_greet_wait = 1s
+# Queue IDs that are never reused; expiry matches on them.
+enable_long_queue_ids = yes
+# Lets Postfix drop a duplicate when a message names both a person and their alias.
+enable_original_recipient = no
+# One recipient per LMTP transaction: only then does Dovecot add Delivered-To, which carries the archive tag.
+lmtp_destination_recipient_limit = 1

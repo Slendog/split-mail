@@ -1,0 +1,54 @@
+mail_plugins {
+  mail_crypt = yes
+  notify = yes
+  mail_log = yes
+}
+mail_log_events = save copy
+mail_log_fields = uid box msgid size
+
+# Index and cache files hold plaintext headers and previews, so keep them in memory only.
+mail_index_path = MEMORY
+mailbox_list_index = no
+
+# Delivery path: public key only.
+userdb userdb-default {
+  fields {
+    crypt_global_public_key_file = /etc/dovecot/crypt/%{user}.pub
+  }
+}
+
+# Login path: the password unlocks the private key and opens the archive namespace.
+passdb passdb-default {
+  fields {
+    userdb_crypt_global_private_key = main
+    userdb_crypt_global_private_key/main/crypt_private_key_file = /etc/dovecot/crypt/%{user}.key
+    userdb_crypt_global_private_key/main/crypt_private_key_password = %{password | sha256}
+    userdb_namespace/archive/disabled = no
+    userdb_namespace/archive/imapc_password = %{password}
+  }
+}
+
+# With the LAN offline, LIST answers NO but LSUB answers OK. Hiding LIST-EXTENDED steers clients to LSUB.
+imap_capability {
+  LIST-EXTENDED = no
+}
+
+namespace inbox {
+  separator = /
+}
+namespace archive {
+  disabled = yes
+  prefix = Archive/
+  separator = /
+  list = yes
+  subscriptions = no
+  mail_driver = imapc
+  mail_path =
+  mail_index_path =
+  imapc_host = splitmail-spike-lan
+  imapc_port = 143
+  imapc_user = %{user}
+  imapc_connection_timeout_interval = 2s
+  imapc_connection_retry_count = 0
+  imapc_cmd_timeout = 10s
+}
